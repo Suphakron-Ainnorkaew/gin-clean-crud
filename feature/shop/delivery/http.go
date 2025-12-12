@@ -1,23 +1,25 @@
 package delivery
 
 import (
-    "go-clean-api/domain"
-    "go-clean-api/entity"
-    "net/http"
-    "strconv"
+	"go-clean-api/config"
+	"go-clean-api/domain"
+	"go-clean-api/entity"
+	"net/http"
+	"strconv"
 
-    "github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4"
 )
 
 type Handler struct {
-	usecase   domain.ShopUsecase
-	jwtSecret string
+	usecase domain.ShopUsecase
+	cfg     config.ToolsConfig
 }
 
-func NewHandler(e *echo.Group, usecase domain.ShopUsecase, jwtSecret string) *Handler {
+func NewHandler(e *echo.Group, usecase domain.ShopUsecase, cfg config.ToolsConfig) *Handler {
+
 	handler := &Handler{
-		usecase:   usecase,
-		jwtSecret: jwtSecret,
+		usecase: usecase,
+		cfg:     cfg,
 	}
 
 	e.POST("/shops", handler.CreateShop)
@@ -35,9 +37,7 @@ func (h *Handler) parseID(c echo.Context) (uint, error) {
 	return uint(id), nil
 }
 
-// POST /shops
 func (h *Handler) CreateShop(c echo.Context) error {
-
 	var shop entity.Shop
 
 	userID, ok := c.Get("user_id").(uint)
@@ -58,20 +58,22 @@ func (h *Handler) CreateShop(c echo.Context) error {
 			"error": err.Error(),
 		})
 	}
-
 	return c.JSON(http.StatusCreated, shop)
 }
 
 // GET /shops
 func (h *Handler) GetAllShop(c echo.Context) error {
+
 	shops, err := h.usecase.GetAllShop()
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
+
 	return c.JSON(http.StatusOK, shops)
 }
 
 func (h *Handler) UpdateShop(c echo.Context) error {
+
 	id, err := h.parseID(c)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid shop id"})
@@ -87,6 +89,5 @@ func (h *Handler) UpdateShop(c echo.Context) error {
 	if err := h.usecase.UpdateShop(&payload); err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-
 	return c.JSON(http.StatusOK, map[string]interface{}{"message": "shop updated", "shop": payload})
 }

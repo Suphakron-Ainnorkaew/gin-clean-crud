@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"errors"
+	"go-clean-api/config"
 	"go-clean-api/domain"
 	"go-clean-api/entity"
 	"time"
@@ -11,14 +12,16 @@ import (
 )
 
 type userUsecase struct {
-	userRepo  domain.UserRepository
-	jwtSecret string
+	userRepo domain.UserRepository
+	cfg      config.ToolsConfig
 }
 
-func NewUserUsecase(repo domain.UserRepository, jwtSecret string) domain.UserUsecase {
+func NewUserUsecase(repo domain.UserRepository,
+	cfg config.ToolsConfig,
+) domain.UserUsecase {
 	return &userUsecase{
-		userRepo:  repo,
-		jwtSecret: jwtSecret,
+		userRepo: repo,
+		cfg:      cfg,
 	}
 }
 
@@ -52,10 +55,15 @@ func (u *userUsecase) CreateUser(user *entity.User) error {
 }
 
 func (u *userUsecase) GetAllUsers() ([]entity.User, error) {
-	return u.userRepo.FindAll()
+	user, err := u.userRepo.FindAll()
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 func (u *userUsecase) GetUserByID(id uint) (*entity.User, error) {
+	user, err := u.userRepo.FindByID(id)
 
 	if u == nil {
 		return nil, errors.New("user usecase is nil")
@@ -64,11 +72,16 @@ func (u *userUsecase) GetUserByID(id uint) (*entity.User, error) {
 		return nil, errors.New("user repository is not initialized")
 	}
 
-	return u.userRepo.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
 
 }
 
 func (u *userUsecase) UpdateUser(user *entity.User) error {
+
 	if err := u.userRepo.Update(user); err != nil {
 		return err
 	}
@@ -85,7 +98,13 @@ func (u *userUsecase) DeleteUser(id uint) error {
 }
 
 func (u *userUsecase) GetUserByEmail(email string) (*entity.User, error) {
-	return u.userRepo.FindByEmail(email)
+
+	user, err := u.userRepo.FindByEmail(email)
+
+	if err != nil {
+		return user, nil
+	}
+	return user, nil
 }
 
 func (u *userUsecase) ValidateUserCredentials(email, password string) (*entity.User, error) {
@@ -120,7 +139,7 @@ func (u *userUsecase) Login(email, password string) (string, error) {
 		"exp":       time.Now().Add(24 * time.Hour).Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	signed, err := token.SignedString([]byte(u.jwtSecret))
+	signed, err := token.SignedString([]byte(u.cfg.JWTSecret))
 	if err != nil {
 		return "", err
 	}

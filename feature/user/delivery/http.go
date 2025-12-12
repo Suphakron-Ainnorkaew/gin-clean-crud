@@ -1,38 +1,29 @@
 package delivery
 
 import (
+	"go-clean-api/config"
 	"go-clean-api/domain"
 	"go-clean-api/entity"
-	"go-clean-api/middleware"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/labstack/echo/v4"
+	"github.com/sirupsen/logrus"
 )
 
 type Handler struct {
-	usecase   domain.UserUsecase
-	jwtSecret string
+	usecase domain.UserUsecase
+	cfg     config.ToolsConfig
 }
 
-func NewHandler(public *echo.Group, auth *echo.Group, usecase domain.UserUsecase, jwtSecret string) *Handler {
+func NewHandler(e *echo.Group, usecase domain.UserUsecase, cfg config.ToolsConfig) *Handler {
+
 	handler := &Handler{
-		usecase:   usecase,
-		jwtSecret: jwtSecret,
+		usecase: usecase,
+		cfg:     cfg,
 	}
-
-	// Public endpoints
-	public.POST("/users", handler.CreateUser)
-	public.POST("/login", handler.Login)
-
-	// Protected endpoints
-	auth.GET("/users", handler.GetAllUsers, middleware.RequireRoleFromJWT(entity.UserTypeAdmin))
-	auth.GET("/users/:id", handler.GetUserByID, middleware.RequireSelfOrAdmin())
-	auth.PUT("/users/:id", handler.UpdateUser, middleware.RequireRoleFromJWT(entity.UserTypeAdmin))
-	auth.POST("/profile", handler.ProfileUser)
-	auth.DELETE("/users/:id", handler.DeleteUser)
 
 	return handler
 }
@@ -45,34 +36,14 @@ func (h *Handler) parseID(c echo.Context) (uint, error) {
 	return uint(id), nil
 }
 
-// POST /users
-func (h *Handler) CreateUser(c echo.Context) error {
-	var user entity.User
-
-	if err := c.Bind(&user); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
-	}
-
-	if user.Email == "" || user.Password == "" {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "email and password are required"})
-	}
-
-	if err := h.usecase.CreateUser(&user); err != nil {
-		if err.Error() == "email already in use" {
-			return c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
-		}
-		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
-	}
-
-	user.Password = ""
-
-	return c.JSON(http.StatusCreated, user)
-}
-
 // GET /users
 func (h *Handler) GetAllUsers(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
 	users, err := h.usecase.GetAllUsers()
 	if err != nil {
+		log.WithError(err).Error("Failed to get all user")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 
@@ -81,6 +52,9 @@ func (h *Handler) GetAllUsers(c echo.Context) error {
 
 // GET /users/:id
 func (h *Handler) GetUserByID(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
 	id, err := h.parseID(c)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user ID"})
@@ -88,6 +62,7 @@ func (h *Handler) GetUserByID(c echo.Context) error {
 
 	user, err := h.usecase.GetUserByID(id)
 	if err != nil {
+		log.WithError(err).Error("Failed to Get user id in GetUserByID")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 	if user == nil {
@@ -99,6 +74,9 @@ func (h *Handler) GetUserByID(c echo.Context) error {
 
 // PUT /users/:id
 func (h *Handler) UpdateUser(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
 	id, err := h.parseID(c)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user ID"})
@@ -117,6 +95,7 @@ func (h *Handler) UpdateUser(c echo.Context) error {
 	}
 
 	if err := h.usecase.UpdateUser(user); err != nil {
+		log.WithError(err).Error("Failed to update user in UpdateUser")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 
@@ -125,36 +104,27 @@ func (h *Handler) UpdateUser(c echo.Context) error {
 
 // DELETE /users/:id
 func (h *Handler) DeleteUser(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
 	id, err := h.parseID(c)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid user ID"})
 	}
 
 	if err := h.usecase.DeleteUser(id); err != nil {
+		log.WithError(err).Error("Failed to delete shop in DeleteUser")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 
 	return c.NoContent(http.StatusNoContent)
 }
 
-func (h *Handler) Login(c echo.Context) error {
-	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}
-	if err := c.Bind(&req); err != nil {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
-	}
-
-	token, err := h.usecase.Login(req.Email, req.Password)
-	if err != nil {
-		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
-	}
-	return c.JSON(http.StatusOK, map[string]string{"token": token})
-}
-
 // GET Profile
 func (h *Handler) ProfileUser(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
 	auth := c.Request().Header.Get("Authorization")
 	if auth == "" {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "missing authorization header"})
@@ -164,7 +134,7 @@ func (h *Handler) ProfileUser(c echo.Context) error {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "missing oken"})
 	}
 
-	secret := h.jwtSecret
+	secret := h.cfg.JWTSecret
 	if secret == "" {
 		secret = "secret"
 	}
@@ -172,9 +142,6 @@ func (h *Handler) ProfileUser(c echo.Context) error {
 	token, err := jwt.Parse(tokenString, func(t *jwt.Token) (interface{}, error) {
 		return []byte(secret), nil
 	})
-	if err != nil || !token.Valid {
-		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid token"})
-	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
@@ -202,6 +169,7 @@ func (h *Handler) ProfileUser(c echo.Context) error {
 
 	user, err := h.usecase.GetUserByID(userID)
 	if err != nil {
+		log.WithError(err).Error("Failed to load profile in ProfileUser")
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 	if user == nil {
@@ -210,4 +178,52 @@ func (h *Handler) ProfileUser(c echo.Context) error {
 
 	user.Password = ""
 	return c.JSON(http.StatusOK, user)
+}
+
+// POST /users
+func (h *Handler) CreateUser(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
+	var user entity.User
+
+	if err := c.Bind(&user); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+	}
+
+	if user.Email == "" || user.Password == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "email and password are required"})
+	}
+
+	if err := h.usecase.CreateUser(&user); err != nil {
+		if err.Error() == "email already in use" {
+			return c.JSON(http.StatusConflict, map[string]string{"error": err.Error()})
+		}
+		log.WithError(err).Error("Failed to create user in CreateUser")
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+
+	user.Password = ""
+
+	return c.JSON(http.StatusCreated, user)
+}
+
+func (h *Handler) Login(c echo.Context) error {
+
+	log := c.Get("logger").(*logrus.Entry)
+
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid request"})
+	}
+
+	token, err := h.usecase.Login(req.Email, req.Password)
+	if err != nil {
+		log.WithError(err).Error("Failed to login in Login")
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	}
+	return c.JSON(http.StatusOK, map[string]string{"token": token})
 }
